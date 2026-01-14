@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>国旗あてゲーム</title>
+  <style>
+    /* ====== iPhoneで横はみ出し対策の要点 ======
+      1) box-sizing を全要素に適用
+      2) img は「幅100% + max-width:100%」で親要素に必ず収める
+      3) wrap/card の余白込みで計算されるようにする
+      4) 旗枠( flagBox )は overflow:hidden で念のためクリップ
+    ============================================ */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #f6f7fb; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 16px;            /* スマホ向けに少し縮小 */
+    }
+    .card{
+      background:#fff;
+      border-radius:18px;
+      padding:16px;
+      box-shadow:0 8px 30px rgba(0,0,0,.08);
+      position: relative;
+      overflow: hidden;         /* sparklesも含めてカード内 */
+    }
+    h1 { font-size: 22px; margin: 0 0 10px; }
+
+    .topbar {
+      display:flex;
+      gap:12px;
+      align-items:center;
+      flex-wrap:wrap;
+      margin-bottom: 10px;
+    }
+    select, .ghostBtn{
+      font-size:16px;
+      padding:10px 12px;
+      border-radius:12px;
+      border:1px solid rgba(0,0,0,.12);
+      background:#fff;
+      max-width: 100%;
+    }
+    .ghostBtn{ cursor:pointer; }
+
+    .flagBox{
+      display:grid;
+      place-items:center;
+      background:#f2f4ff;
+      border-radius:16px;
+      padding:14px;
+      min-height: 260px;
+      border: 2px solid rgba(0,0,0,.06);
+      transition: box-shadow .2s ease, transform .2s ease, border-color .2s ease;
+      overflow: hidden; /* ← ここが効く */
+    }
+
+    /* ここが一番重要：親幅から絶対に出ない設定 */
+    img{
+      display:block;
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      border-radius:12px;
+      border:2px solid rgba(0,0,0,.08);
+      background:#fff;
+    }
+
+    .choices{ display:grid; gap:12px; margin-top:14px; }
+    button.choice{
+      width: 100%;
+      font-size:20px;
+      padding:14px 14px;
+      border-radius:14px;
+      border:0;
+      background:#1f6feb;
+      color:#fff;
+      cursor:pointer;
+      box-shadow:0 8px 18px rgba(31,111,235,.25);
+      transition: transform .08s ease, filter .08s ease, opacity .08s ease;
+    }
+    button.choice:active{ transform: translateY(1px); }
+    button.choice[disabled]{ opacity: .55; cursor: not-allowed; }
+
+    .msg{ font-size:18px; margin-top:10px; min-height: 28px; }
+
+    .meta{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:10px;
+      margin-top:12px;
+      flex-wrap:wrap;
+    }
+    .pill{
+      background:#eef2ff;
+      padding:8px 12px;
+      border-radius:999px;
+      font-size:14px;
+      max-width: 100%;
+      word-break: keep-all;
+    }
+    .row{ display:flex; gap:10px; flex-wrap:wrap; }
+
+    .smallBtn{
+      font-size:16px;
+      padding:10px 12px;
+      border-radius:12px;
+      border:0;
+      background:#111827;
+      color:#fff;
+      cursor:pointer;
+    }
+
+    /* === Animations === */
+    @keyframes pop {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.03); }
+      100% { transform: scale(1); }
+    }
+    @keyframes shake {
+      0% { transform: translateX(0); }
+      15% { transform: translateX(-6px); }
+      30% { transform: translateX(6px); }
+      45% { transform: translateX(-5px); }
+      60% { transform: translateX(5px); }
+      75% { transform: translateX(-3px); }
+      90% { transform: translateX(3px); }
+      100% { transform: translateX(0); }
+    }
+    @keyframes glowGreen {
+      0% { box-shadow: 0 0 0 rgba(34,197,94,0); border-color: rgba(34,197,94,.0); }
+      100% { box-shadow: 0 0 0 10px rgba(34,197,94,.12); border-color: rgba(34,197,94,.45); }
+    }
+    @keyframes glowRed {
+      0% { box-shadow: 0 0 0 rgba(239,68,68,0); border-color: rgba(239,68,68,.0); }
+      100% { box-shadow: 0 0 0 10px rgba(239,68,68,.12); border-color: rgba(239,68,68,.45); }
+    }
+    .ok .flagBox { animation: pop .22s ease, glowGreen .22s ease; }
+    .ng .flagBox { animation: shake .35s ease, glowRed .22s ease; }
+
+    /* sparkle overlay */
+    .sparkles {
+      pointer-events: none;
+      position:absolute; inset:0;
+      overflow:hidden;
+    }
+    .sparkle {
+      position:absolute;
+      font-size: 22px;
+      opacity: 0;
+      transform: translateY(0) scale(1);
+      animation: floatUp .75s ease forwards;
+      filter: drop-shadow(0 6px 10px rgba(0,0,0,.12));
+    }
+    @keyframes floatUp {
+      0% { opacity: 0; transform: translateY(14px) scale(.9); }
+      20% { opacity: 1; }
+      100% { opacity: 0; transform: translateY(-70px) scale(1.2); }
+    }
+
+    /* ====== スマホでUIを崩さない微調整 ====== */
+    @media (max-width: 480px) {
+      .wrap { padding: 12px; }
+      .card { padding: 14px; }
+      h1 { font-size: 20px; }
+      .topbar { gap: 10px; }
+      select, .ghostBtn { width: 100%; } /* 1列で収める */
+      .flagBox { min-height: 220px; padding: 12px; }
+      button.choice { font-size: 18px; }
+      .pill { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" id="card">
+      <div class="sparkles" id="sparkles"></div>
+
+      <h1>この国旗はどこの国？</h1>
+
+      <div class="topbar">
+        <label style="max-width:100%;">
+          むずかしさ：
+          <select id="levelSelect">
+            <option value="easy10">かんたん（10か国・3択）</option>
+            <option value="normal30">ふつう（30か国・3択）</option>
+            <option value="hard50">むずかしい（50か国・3択）</option>
+            <option value="super197">ちょうむずかしい（197か国・3択）</option>
+          </select>
+        </label>
+        <button class="ghostBtn" id="applyLevelBtn" type="button">このむずかしさにする</button>
+      </div>
+
+      <div class="flagBox">
+        <img id="flagImg" alt="国旗" />
+      </div>
+
+      <div class="choices" id="choices"></div>
+
+      <div class="msg" id="message"></div>
+
+      <div class="meta">
+        <div class="row">
+          <div class="pill">せいかい：<span id="scoreOk">0</span></div>
+          <div class="pill">まちがい：<span id="scoreNg">0</span></div>
+          <div class="pill">れんぞく：<span id="streak">0</span></div>
+          <div class="pill">もんだい：<span id="qCount">0</span></div>
+        </div>
+        <div class="row">
+          <button class="ghostBtn" id="nextBtn" type="button">つぎへ</button>
+          <button class="smallBtn" id="resetBtn" type="button">リセット</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // ふりがな
+    // =========================================================
+    function kataToHira(s) {
+      return s.replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+    }
+
+    function kanjiHelpToKana(s) {
+      const map = [
+        ["日本", "にほん"],
+        ["中国", "ちゅうごく"],
+        ["韓国", "かんこく"],
+        ["北朝鮮", "きたちょうせん"],
+        ["台湾", "たいわん"],
+        ["南アフリカ", "みなみあふりか"],
+        ["北マケドニア", "きたまけどにあ"],
+        ["中央アフリカ", "ちゅうおうあふりか"],
+        ["赤道ギニア", "せきどうぎにあ"],
+        ["アラブ首長国連邦", "あらぶしゅちょうこくれんぽう"],
+      ];
+      for (const [k, v] of map) {
+        if (s === k) return v;
+      }
+      let out = s;
+      out = out.replace("北", "きた");
+      out = out.replace("南", "みなみ");
+      out = out.replace("中央", "ちゅうおう");
+      out = out.replace("赤道", "せきどう");
+      return out;
+    }
+
+    function kanaOf(name, providedKana) {
+      if (providedKana && providedKana.trim()) return providedKana.trim();
+      const helped = kanjiHelpToKana(name);
+      return kataToHira(helped);
+    }
+
+    function labelOf(item) {
+      const k = kanaOf(item.name, item.kana);
+      return `${item.name}（${k}）`;
+    }
+
+    // =========================================================
+    // 効果音（WebAudio）
+    // =========================================================
+    let audioCtx = null;
+    function ensureAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(()=>{});
+    }
+
+    function playTone(freq, time=0.12, type="sine", gain=0.08) {
+      ensureAudio();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
+      g.gain.value = 0.0001;
+
+      o.connect(g);
+      g.connect(audioCtx.destination);
+
+      const now = audioCtx.currentTime;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(gain, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + time);
+
+      o.start(now);
+      o.stop(now + time + 0.02);
+    }
+
+    function sfxOk() {
+      playTone(659, 0.10, "sine", 0.08);
+      setTimeout(()=>playTone(784, 0.10, "sine", 0.08), 110);
+      setTimeout(()=>playTone(1046,0.14, "sine", 0.09), 220);
+    }
+
+    function sfxNg() {
+      playTone(220, 0.18, "square", 0.05);
+      setTimeout(()=>playTone(196, 0.18, "square", 0.05), 90);
+    }
+
+    // =========================================================
+    // Sparkle animation
+    // =========================================================
+    const $sparkles = document.getElementById("sparkles");
+    function burstSparkles() {
+      const icons = ["✨","⭐️","🎉","🌟"];
+      const n = 10;
+      const rect = $sparkles.getBoundingClientRect();
+      for (let i=0;i<n;i++){
+        const sp = document.createElement("div");
+        sp.className = "sparkle";
+        sp.textContent = icons[Math.floor(Math.random()*icons.length)];
+        const x = Math.random() * rect.width;
+        const y = rect.height * 0.55 + Math.random() * rect.height * 0.15;
+        sp.style.left = `${x}px`;
+        sp.style.top  = `${y}px`;
+        sp.style.animationDelay = `${Math.random()*0.08}s`;
+        $sparkles.appendChild(sp);
+        setTimeout(()=>sp.remove(), 900);
+      }
+    }
+
+    // =========================================================
+    // 国旗画像：複数ソースでフォールバック（表示安定）
+    // =========================================================
+    const $img = document.getElementById("flagImg");
+
+    const FLAG_URL_BUILDERS = [
+      (c) => `https://flagcdn.com/w640/${c}.png`,
+      (c) => `https://flagcdn.com/${c}.svg`,
+      (c) => `https://raw.githubusercontent.com/lipis/flag-icons/main/flags/4x3/${c}.svg`,
+      (c) => `https://hatscripts.github.io/circle-flags/flags/${c}.svg`,
+    ];
+
+    function loadImage(url) {
+      return new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(url);
+        im.onerror = () => reject(new Error("load failed"));
+        im.src = url;
+      });
+    }
+
+    async function setFlagImage(code) {
+      for (const build of FLAG_URL_BUILDERS) {
+        const url = build(code);
+        try {
+          await loadImage(url);
+          $img.src = url;
+          return true;
+        } catch (e) {}
+      }
+      return false;
+    }
+
+    // =========================================================
+    // 国データ（例：MASTERは必要分だけ。表示できない国は自動スキップ）
+    // =========================================================
+    const BASE = [
+      // --- Asia ---
+      {code:"af", name:"アフガニスタン"},
+      {code:"am", name:"アルメニア"},
+      {code:"az", name:"アゼルバイジャン"},
+      {code:"bh", name:"バーレーン"},
+      {code:"bd", name:"バングラデシュ"},
+      {code:"bt", name:"ブータン"},
+      {code:"bn", name:"ブルネイ"},
+      {code:"kh", name:"カンボジア"},
+      {code:"cn", name:"中国", kana:"ちゅうごく"},
+      {code:"cy", name:"キプロス"},
+      {code:"ge", name:"ジョージア"},
+      {code:"in", name:"インド"},
+      {code:"id", name:"インドネシア"},
+      {code:"ir", name:"イラン"},
+      {code:"iq", name:"イラク"},
+      {code:"il", name:"イスラエル"},
+      {code:"jp", name:"日本", kana:"にほん"},
+      {code:"jo", name:"ヨルダン"},
+      {code:"kz", name:"カザフスタン"},
+      {code:"kw", name:"クウェート"},
+      {code:"kg", name:"キルギス"},
+      {code:"la", name:"ラオス"},
+      {code:"lb", name:"レバノン"},
+      {code:"my", name:"マレーシア"},
+      {code:"mv", name:"モルディブ"},
+      {code:"mn", name:"モンゴル"},
+      {code:"mm", name:"ミャンマー"},
+      {code:"np", name:"ネパール"},
+      {code:"kp", name:"北朝鮮", kana:"きたちょうせん"},
+      {code:"kr", name:"韓国", kana:"かんこく"},
+      {code:"om", name:"オマーン"},
+      {code:"pk", name:"パキスタン"},
+      {code:"ps", name:"パレスチナ"},
+      {code:"ph", name:"フィリピン"},
+      {code:"qa", name:"カタール"},
+      {code:"sa", name:"サウジアラビア"},
+      {code:"sg", name:"シンガポール"},
+      {code:"lk", name:"スリランカ"},
+      {code:"sy", name:"シリア"},
+      {code:"tj", name:"タジキスタン"},
+      {code:"th", name:"タイ"},
+      {code:"tl", name:"東ティモール"},
+      {code:"tm", name:"トルクメニスタン"},
+      {code:"ae", name:"アラブ首長国連邦", kana:"あらぶしゅちょうこくれんぽう"},
+      {code:"uz", name:"ウズベキスタン"},
+      {code:"vn", name:"ベトナム"},
+      {code:"ye", name:"イエメン"},
+      {code:"tw", name:"台湾", kana:"たいわん"},
+
+      // --- Europe ---
+      {code:"al", name:"アルバニア"},
+      {code:"ad", name:"アンドラ"},
+      {code:"at", name:"オーストリア"},
+      {code:"by", name:"ベラルーシ"},
+      {code:"be", name:"ベルギー"},
+      {code:"ba", name:"ボスニア・ヘルツェゴビナ"},
+      {code:"bg", name:"ブルガリア"},
+      {code:"hr", name:"クロアチア"},
+      {code:"cz", name:"チェコ"},
+      {code:"dk", name:"デンマーク"},
+      {code:"ee", name:"エストニア"},
+      {code:"fi", name:"フィンランド"},
+      {code:"fr", name:"フランス"},
+      {code:"de", name:"ドイツ"},
+      {code:"gr", name:"ギリシャ"},
+      {code:"hu", name:"ハンガリー"},
+      {code:"is", name:"アイスランド"},
+      {code:"ie", name:"アイルランド"},
+      {code:"it", name:"イタリア"},
+      {code:"lv", name:"ラトビア"},
+      {code:"li", name:"リヒテンシュタイン"},
+      {code:"lt", name:"リトアニア"},
+      {code:"lu", name:"ルクセンブルク"},
+      {code:"mt", name:"マルタ"},
+      {code:"md", name:"モルドバ"},
+      {code:"mc", name:"モナコ"},
+      {code:"me", name:"モンテネグロ"},
+      {code:"nl", name:"オランダ"},
+      {code:"mk", name:"北マケドニア", kana:"きたまけどにあ"},
+      {code:"no", name:"ノルウェー"},
+      {code:"pl", name:"ポーランド"},
+      {code:"pt", name:"ポルトガル"},
+      {code:"ro", name:"ルーマニア"},
+      {code:"ru", name:"ロシア"},
+      {code:"sm", name:"サンマリノ"},
+      {code:"rs", name:"セルビア"},
+      {code:"sk", name:"スロバキア"},
+      {code:"si", name:"スロベニア"},
+      {code:"es", name:"スペイン"},
+      {code:"se", name:"スウェーデン"},
+      {code:"ch", name:"スイス"},
+      {code:"tr", name:"トルコ"},
+      {code:"ua", name:"ウクライナ"},
+      {code:"gb", name:"イギリス"},
+      {code:"va", name:"バチカン"},
+      {code:"xk", name:"コソボ"},
+
+      // --- Americas ---
+      {code:"ag", name:"アンティグア・バーブーダ"},
+      {code:"ar", name:"アルゼンチン"},
+      {code:"bs", name:"バハマ"},
+      {code:"bb", name:"バルバドス"},
+      {code:"bz", name:"ベリーズ"},
+      {code:"bo", name:"ボリビア"},
+      {code:"br", name:"ブラジル"},
+      {code:"ca", name:"カナダ"},
+      {code:"cl", name:"チリ"},
+      {code:"co", name:"コロンビア"},
+      {code:"cr", name:"コスタリカ"},
+      {code:"cu", name:"キューバ"},
+      {code:"dm", name:"ドミニカ国"},
+      {code:"do", name:"ドミニカ共和国"},
+      {code:"ec", name:"エクアドル"},
+      {code:"sv", name:"エルサルバドル"},
+      {code:"gd", name:"グレナダ"},
+      {code:"gt", name:"グアテマラ"},
+      {code:"gy", name:"ガイアナ"},
+      {code:"ht", name:"ハイチ"},
+      {code:"hn", name:"ホンジュラス"},
+      {code:"jm", name:"ジャマイカ"},
+      {code:"kn", name:"セントクリストファー・ネイビス"},
+      {code:"lc", name:"セントルシア"},
+      {code:"mx", name:"メキシコ"},
+      {code:"ni", name:"ニカラグア"},
+      {code:"pa", name:"パナマ"},
+      {code:"py", name:"パラグアイ"},
+      {code:"pe", name:"ペルー"},
+      {code:"sr", name:"スリナム"},
+      {code:"tt", name:"トリニダード・トバゴ"},
+      {code:"us", name:"アメリカ"},
+      {code:"uy", name:"ウルグアイ"},
+      {code:"ve", name:"ベネズエラ"},
+      {code:"vc", name:"セントビンセント・グレナディーン"},
+
+      // --- Africa ---
+      {code:"dz", name:"アルジェリア"},
+      {code:"ao", name:"アンゴラ"},
+      {code:"bj", name:"ベナン"},
+      {code:"bw", name:"ボツワナ"},
+      {code:"bf", name:"ブルキナファソ"},
+      {code:"bi", name:"ブルンジ"},
+      {code:"cv", name:"カーボベルデ"},
+      {code:"cm", name:"カメルーン"},
+      {code:"cf", name:"中央アフリカ", kana:"ちゅうおうあふりか"},
+      {code:"td", name:"チャド"},
+      {code:"km", name:"コモロ"},
+      {code:"cg", name:"コンゴ共和国"},
+      {code:"cd", name:"コンゴ民主共和国"},
+      {code:"ci", name:"コートジボワール"},
+      {code:"dj", name:"ジブチ"},
+      {code:"eg", name:"エジプト"},
+      {code:"gq", name:"赤道ギニア", kana:"せきどうぎにあ"},
+      {code:"er", name:"エリトリア"},
+      {code:"sz", name:"エスワティニ"},
+      {code:"et", name:"エチオピア"},
+      {code:"ga", name:"ガボン"},
+      {code:"gm", name:"ガンビア"},
+      {code:"gh", name:"ガーナ"},
+      {code:"gn", name:"ギニア"},
+      {code:"gw", name:"ギニアビサウ"},
+      {code:"ke", name:"ケニア"},
+      {code:"ls", name:"レソト"},
+      {code:"lr", name:"リベリア"},
+      {code:"ly", name:"リビア"},
+      {code:"mg", name:"マダガスカル"},
+      {code:"mw", name:"マラウイ"},
+      {code:"ml", name:"マリ"},
+      {code:"mr", name:"モーリタニア"},
+      {code:"mu", name:"モーリシャス"},
+      {code:"ma", name:"モロッコ"},
+      {code:"mz", name:"モザンビーク"},
+      {code:"na", name:"ナミビア"},
+      {code:"ne", name:"ニジェール"},
+      {code:"ng", name:"ナイジェリア"},
+      {code:"rw", name:"ルワンダ"},
+      {code:"st", name:"サントメ・プリンシペ"},
+      {code:"sn", name:"セネガル"},
+      {code:"sc", name:"セーシェル"},
+      {code:"sl", name:"シエラレオネ"},
+      {code:"so", name:"ソマリア"},
+      {code:"za", name:"南アフリカ", kana:"みなみあふりか"},
+      {code:"ss", name:"南スーダン"},
+      {code:"sd", name:"スーダン"},
+      {code:"tz", name:"タンザニア"},
+      {code:"tg", name:"トーゴ"},
+      {code:"tn", name:"チュニジア"},
+      {code:"ug", name:"ウガンダ"},
+      {code:"zm", name:"ザンビア"},
+      {code:"zw", name:"ジンバブエ"},
+
+      // --- Oceania ---
+      {code:"au", name:"オーストラリア"},
+      {code:"nz", name:"ニュージーランド"},
+      {code:"fj", name:"フィジー"},
+      {code:"pg", name:"パプアニューギニア"},
+      {code:"sb", name:"ソロモン諸島"},
+      {code:"vu", name:"バヌアツ"},
+      {code:"ws", name:"サモア"},
+      {code:"to", name:"トンガ"},
+      {code:"tv", name:"ツバル"},
+      {code:"nr", name:"ナウル"},
+      {code:"ki", name:"キリバス"},
+      {code:"fm", name:"ミクロネシア"},
+      {code:"mh", name:"マーシャル諸島"},
+      {code:"pw", name:"パラオ"},
+    ];
+
+    function uniqByCode(list) {
+      const m = new Map();
+      for (const x of list) if (x && x.code && !m.has(x.code)) m.set(x.code, x);
+      return Array.from(m.values());
+    }
+    const MASTER = uniqByCode(BASE);
+
+    const PRIORITY_ORDER = [
+      "jp","us","gb","fr","de","it","es","pt","nl","be","ch","at","se","no","fi","dk","ie","is","pl","cz","sk","hu","gr","tr","ru","ua",
+      "ca","mx","br","ar","cl","co","pe",
+      "cn","kr","tw","vn","th","sg","my","id","in","pk",
+      "au","nz",
+      "sa","ae","il",
+      "eg","za","ke","ma",
+      "ph"
+    ];
+
+    function buildPool(size) {
+      const by = new Map(MASTER.map(x => [x.code, x]));
+      const out = [];
+      for (const c of PRIORITY_ORDER) if (by.has(c)) out.push(by.get(c));
+      for (const x of MASTER) if (!out.find(o => o.code === x.code)) out.push(x);
+      return out.slice(0, size);
+    }
+
+    const DATA_10  = buildPool(10);
+    const DATA_30  = buildPool(30);
+    const DATA_50  = buildPool(50);
+    const DATA_197 = buildPool(197);
+
+    const LEVELS = {
+      easy10:    { label:"かんたん（10か国・3択）", pool: DATA_10,  choices: 3 },
+      normal30:  { label:"ふつう（30か国・3択）",  pool: DATA_30,  choices: 3 },
+      hard50:    { label:"むずかしい（50か国・3択）", pool: DATA_50, choices: 3 },
+      super197:  { label:"ちょうむずかしい（197か国・3択）", pool: DATA_197, choices: 3 },
+    };
+
+    // =========================================================
+    // UI / State
+    // =========================================================
+    const $card = document.getElementById("card");
+    const $choices = document.getElementById("choices");
+    const $msg = document.getElementById("message");
+    const $ok = document.getElementById("scoreOk");
+    const $ng = document.getElementById("scoreNg");
+    const $streak = document.getElementById("streak");
+    const $qCount = document.getElementById("qCount");
+    const $next = document.getElementById("nextBtn");
+    const $reset = document.getElementById("resetBtn");
+    const $level = document.getElementById("levelSelect");
+    const $applyLevel = document.getElementById("applyLevelBtn");
+
+    let levelKey = "easy10";
+    let pool = LEVELS[levelKey].pool;
+    let numChoices = 3;
+
+    let current = null;
+    let scoreOk = 0, scoreNg = 0, streak = 0, qCount = 0;
+    let locked = false;
+
+    function shuffle(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function clearAnimClasses() {
+      $card.classList.remove("ok","ng");
+      void $card.offsetWidth;
+    }
+
+    function setButtonsDisabled(disabled) {
+      [...$choices.querySelectorAll("button")].forEach(b => b.disabled = disabled);
+    }
+
+    function setLevel(newKey) {
+      levelKey = newKey;
+      pool = LEVELS[levelKey].pool;
+      numChoices = LEVELS[levelKey].choices;
+      pickQuestion(true);
+    }
+
+    async function pickQuestion(isLevelChange=false) {
+      locked = false;
+      clearAnimClasses();
+      $msg.textContent = "よみこみちゅう…";
+      setButtonsDisabled(true);
+
+      for (let tries = 0; tries < 10; tries++) {
+        current = pool[Math.floor(Math.random() * pool.length)];
+        const ok = await setFlagImage(current.code);
+        if (!ok) continue;
+
+        qCount++;
+        renderScore();
+
+        const others = pool.filter(x => x.code !== current.code);
+        const picks = shuffle(others).slice(0, 2);
+        const options = shuffle([current, ...picks]);
+
+        $choices.innerHTML = "";
+        for (const opt of options) {
+          const btn = document.createElement("button");
+          btn.className = "choice";
+          btn.textContent = labelOf(opt);
+          btn.onclick = () => onAnswer(opt);
+          $choices.appendChild(btn);
+        }
+
+        $msg.textContent = isLevelChange ? `むずかしさ：${LEVELS[levelKey].label}` : "";
+        setButtonsDisabled(false);
+        return;
+      }
+
+      $msg.textContent = "国旗がよみこめないよ…（ネットをかくにんしてね）";
+      setButtonsDisabled(false);
+    }
+
+    function onAnswer(opt) {
+      if (locked) return;
+      locked = true;
+      setButtonsDisabled(true);
+
+      const correct = opt.code === current.code;
+
+      if (correct) {
+        scoreOk++; streak++;
+        clearAnimClasses();
+        $card.classList.add("ok");
+        $msg.textContent = "ピンポーン！🎉 せいかい！";
+        burstSparkles();
+        sfxOk();
+
+        setTimeout(() => pickQuestion(false), 800);
+      } else {
+        scoreNg++; streak = 0;
+        clearAnimClasses();
+        $card.classList.add("ng");
+        $msg.textContent = "ざんねん！もういっかい🙂";
+        sfxNg();
+
+        setTimeout(() => {
+          locked = false;
+          setButtonsDisabled(false);
+        }, 650);
+      }
+      renderScore();
+    }
+
+    function renderScore() {
+      $ok.textContent = String(scoreOk);
+      $ng.textContent = String(scoreNg);
+      $streak.textContent = String(streak);
+      $qCount.textContent = String(qCount);
+    }
+
+    $next.onclick = () => pickQuestion(false);
+    $reset.onclick = () => {
+      scoreOk = 0; scoreNg = 0; streak = 0; qCount = 0;
+      renderScore();
+      pickQuestion(false);
+    };
+    $applyLevel.onclick = () => setLevel($level.value);
+
+    document.body.addEventListener("pointerdown", () => ensureAudio(), { once: true });
+
+    renderScore();
+    pickQuestion(false);
+  </script>
+</body>
+</html>
